@@ -4,11 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0a0a1a">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="PrivChat">
-<title>PrivChat · Premium Private Messaging</title>
+<title>PrivChat · Premium Secure Messaging</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -275,7 +271,7 @@
 </head>
 <body>
 
-<!-- PREMIUM BACKGROUND (No 3D) -->
+<!-- PREMIUM BACKGROUND -->
 <div class="bg-wrapper">
   <div class="glow-orb orb-1"></div>
   <div class="glow-orb orb-2"></div>
@@ -288,7 +284,7 @@
     <div class="brand">
       <div class="brand-logo">🔐</div>
       <div class="brand-title">PrivChat</div>
-      <div class="brand-sub">Premium Private Messaging</div>
+      <div class="brand-sub">Premium Secure Messaging</div>
     </div>
 
     <div class="auth-tabs">
@@ -469,9 +465,9 @@
 
 <script>
 // ============================================================
-// FIREBASE REALTIME DATABASE (YOUR LOGIC)
+// FIREBASE REALTIME DATABASE
 // ============================================================
-const FIREBASE_URL = 'https://smartclonechat-default-rtdb.firebaseio.com';
+const FIREBASE_URL = 'https://smartclonechat-default-rtdb.firebaseio.com'; 
 
 const DB = {
   async get(path) {
@@ -511,6 +507,42 @@ const DB = {
     return true;
   }
 };
+
+// ============================================================
+// 🔥 NEW: MILITARY-GRADE PBKDF2 HASHING WITH RANDOM SALT
+// ============================================================
+function generateSalt() {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  return Array.from(salt).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPassword(password, salt) {
+  const encoder = new TextEncoder();
+  const passwordBuffer = encoder.encode(password);
+  const saltBuffer = encoder.encode(salt);
+
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    passwordBuffer,
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBuffer,
+      iterations: 100000, // 1 Lakh iterations (Slow Hash - Brute force se bachata hai)
+      hash: 'SHA-256'
+    },
+    baseKey,
+    256
+  );
+
+  return Array.from(new Uint8Array(derivedBits)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 // ============================================================
 // STATE
@@ -654,7 +686,7 @@ async function handleSignup() {
 
   const btn = document.getElementById('signup-btn');
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span> Creating...';
+  btn.innerHTML = '<span class="spinner"></span> Encrypting & Creating...';
 
   try {
     const existing = await DB.get(`users/${id}`);
@@ -664,20 +696,14 @@ async function handleSignup() {
       return;
     }
 
-    const users = await DB.get('users');
-    if (users) {
-      for (const uid in users) {
-        if (users[uid].username && users[uid].username.toLowerCase() === username) {
-          errEl.textContent = 'Username already taken. Try another.';
-          btn.disabled = false; btn.textContent = 'Create Account ⚡';
-          return;
-        }
-      }
-    }
+    // 🔥 GENERATE SALT & HASH PASSWORD
+    const salt = generateSalt();
+    const hashedPassword = await hashPassword(password, salt);
 
     const userData = {
       id, username,
-      password: password,
+      hash: hashedPassword, // 🔥 Plain text nahi, slow hash
+      salt: salt,           // 🔥 Har user ka alag salt
       createdAt: Date.now(),
       lastActive: Date.now(),
       lastMessageSent: 0,
@@ -689,9 +715,9 @@ async function handleSignup() {
       unreadCounts: {}
     };
 
+    // Save to Firebase (No separate usernames node)
     await DB.set(`users/${id}`, userData);
-    await DB.set(`usernames/${username}`, id);
-    showToast('Account created! ID: ' + id, 'success');
+    showToast('Account created securely! ID: ' + id, 'success');
 
     setTimeout(() => loginUser(userData), 700);
   } catch (e) {
@@ -712,7 +738,7 @@ async function handleLogin() {
 
   const btn = document.getElementById('login-btn');
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner"></span> Logging in...';
+  btn.innerHTML = '<span class="spinner"></span> Verifying...';
 
   try {
     const user = await DB.get(`users/${id}`);
@@ -722,7 +748,10 @@ async function handleLogin() {
       return;
     }
 
-    if (user.password !== password) {
+    // 🔥 HASH THE ENTERED PASSWORD WITH STORED SALT
+    const hashedPassword = await hashPassword(password, user.salt);
+
+    if (user.hash !== hashedPassword) {
       errEl.textContent = 'Wrong password.';
       btn.disabled = false; btn.textContent = 'Login 🔓';
       return;
@@ -755,7 +784,7 @@ function loginUser(user) {
 }
 
 // ============================================================
-// APP INIT
+// APP INIT & PROFILE
 // ============================================================
 function initApp() {
   updateMyProfileUI();
@@ -862,8 +891,6 @@ async function saveProfile() {
           }
         }
       }
-      await DB.remove(`usernames/${currentUser.username}`);
-      await DB.set(`usernames/${newUsername}`, currentUser.id);
     }
 
     await DB.update(`users/${currentUser.id}`, { username: newUsername });
@@ -880,7 +907,7 @@ async function saveProfile() {
 }
 
 // ============================================================
-// SEARCH
+// SEARCH (Pure User Data)
 // ============================================================
 async function performSearch(query) {
   const resultsEl = document.getElementById('search-results');
@@ -1002,9 +1029,6 @@ async function sendRequest(targetUser, btn) {
   }
 }
 
-// ============================================================
-// ACCEPT / REJECT REQUEST
-// ============================================================
 async function acceptRequest(fromId) {
   if (!currentUser) return;
   try {
@@ -1368,9 +1392,6 @@ async function renderMessages() {
   } catch (e) { console.error(e); }
 }
 
-// ============================================================
-// MESSAGE MENU
-// ============================================================
 function openMessageMenu(msgId, fromId, el) {
   messageMenuTarget = { msgId, fromId };
   const bg = document.getElementById('msg-menu-bg');
@@ -1420,9 +1441,6 @@ async function handleMessageAction(action) {
   }
 }
 
-// ============================================================
-// CLEAR CHAT
-// ============================================================
 function clearChat() {
   if (!currentUser || !currentChat) return;
   showConfirm('Clear chat?', 'All messages with ' + currentChat.name + ' will be removed from YOUR view only.', '🗑️', [
@@ -1440,9 +1458,6 @@ function clearChat() {
   ]);
 }
 
-// ============================================================
-// POLL
-// ============================================================
 async function pollUpdates() {
   if (!currentUser) return;
   try {
@@ -1473,9 +1488,6 @@ async function pollUpdates() {
   } catch (e) { /* silent */ }
 }
 
-// ============================================================
-// AUTO-DELETE INACTIVE
-// ============================================================
 async function cleanupInactive() {
   try {
     const users = await DB.get('users');
@@ -1488,18 +1500,14 @@ async function cleanupInactive() {
       const old = u.createdAt && (now - u.createdAt) > ONE_MONTH;
       if (neverSent && old) {
         await DB.remove(`users/${uid}`);
-        if (u.username) await DB.remove(`usernames/${u.username}`);
       }
     }
   } catch (e) { console.error('Cleanup:', e); }
 }
 setTimeout(cleanupInactive, 5000);
 
-// ============================================================
-// START
-// ============================================================
 initAuth();
-console.log('🔐 PrivChat — Professional Edition Ready');
+console.log('🔐 PrivChat — Military Grade Security Active');
 </script>
 </body>
 </html>
